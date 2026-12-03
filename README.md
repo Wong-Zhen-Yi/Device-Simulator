@@ -27,7 +27,7 @@ Close the preview window to end the session. Each run starts with a fresh browse
 
 ## Verify
 
-Run `npm test` after setup. The tests exercise the CLI and render a local page in WebKit.
+Run `npm test` after setup. The tests exercise the CLI and the MCP server against a local page in WebKit.
 
 ## Use from an AI agent (MCP)
 
@@ -38,15 +38,16 @@ Run `npm test` after setup. The tests exercise the CLI and render a local page i
 | `device_list` | List iPhone profiles |
 | `preview_open` | Open a URL with `device`, `landscape`, `appearance`, `visible` |
 | `preview_snapshot` | URL, title, accessibility tree, recent console messages |
-| `preview_screenshot` | Viewport PNG |
+| `preview_screenshot` | Viewport PNG in CSS pixels, matching `preview_tap` coordinates |
 | `preview_tap` | Tap a Playwright selector, or `x`/`y` coordinates |
 | `preview_type` | Fill a selector, or type into the focused element |
+| `preview_scroll` | Scroll the page or a selector by `dx`/`dy` |
 | `preview_press` | Press a key such as `Enter` or `PageDown` |
 | `preview_navigate` | Load another URL |
 | `preview_evaluate` | Run a JavaScript expression in the page |
 | `preview_close` | Close the browser |
 
-Register it with an absolute path to this checkout:
+`npm run mcp` starts it by hand. To register it, use an absolute path to this checkout:
 
 ```sh
 # Claude Code
@@ -64,4 +65,4 @@ command = "node"
 args = ["/path/to/Device-Simulator/mcp-server.mjs"]
 ```
 
-Claude Code picks up the bundled `.mcp.json` automatically when you run it from this directory.
+Claude Code picks up the bundled `.mcp.json` when you start it from this directory. Scrolling is programmatic, and the server cannot perform touch swipe gestures.

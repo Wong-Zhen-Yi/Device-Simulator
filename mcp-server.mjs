@@ -20,23 +20,31 @@ function requirePreview() {
   return current;
 }
 
-const text = (value) => ({ content: [{ type: 'text', text: value }] });
+const textResult = (value) => ({ content: [{ type: 'text', text: value }] });
 
-function tool(name, description, inputSchema, handler) {
-  server.registerTool(name, { description, inputSchema }, async (args) => {
-    try {
-      return await handler(args);
-    } catch (error) {
-      return { ...text(error.message), isError: true };
-    }
+// Clients may call tools in parallel; run them one at a time so opens and
+// closes can't interleave and strand a browser.
+let queue = Promise.resolve();
+
+function registerSerialTool(name, description, inputSchema, handler) {
+  server.registerTool(name, { description, inputSchema }, (args) => {
+    const run = queue.then(async () => {
+      try {
+        return await handler(args);
+      } catch (error) {
+        return { ...textResult(error.message), isError: true };
+      }
+    });
+    queue = run;
+    return run;
   });
 }
 
-tool('device_list', 'List the iPhone profiles preview_open accepts.', {}, async () =>
-  text(deviceProfiles.join('\n')),
+registerSerialTool('device_list', 'List the iPhone profiles preview_open accepts.', {}, async () =>
+  textResult(deviceProfiles.join('\n')),
 );
 
-tool(
+registerSerialTool(
   'preview_open',
   'Open an HTTP(S) URL (localhost works) in WebKit with an iPhone viewport, pixel density, touch and user agent. Replaces any open preview. Headless by default; set visible to show a window the user can watch.',
   {
@@ -54,71 +62,81 @@ tool(
       if (current === preview) current = null;
     });
     const { width, height } = preview.viewport;
-    return text(`Opened ${preview.label} · ${width} × ${height}.\n\n${await preview.snapshot()}`);
+    return textResult(`Opened ${preview.label} · ${width} × ${height}.\n\n${await preview.snapshot()}`);
   },
 );
 
-tool('preview_navigate', 'Load another HTTP(S) URL in the open preview.', { url: z.string() }, async ({ url }) => {
+registerSerialTool('preview_navigate', 'Load another HTTP(S) URL in the open preview.', { url: z.string() }, async ({ url }) => {
   const preview = requirePreview();
   await preview.goto(url);
-  return text(await preview.snapshot());
+  return textResult(await preview.snapshot());
 });
 
-tool(
+registerSerialTool(
   'preview_snapshot',
   'Return the page URL, title, accessibility tree and recent console messages. Prefer this to screenshots for reading content and finding selectors.',
   {},
-  async () => text(await requirePreview().snapshot()),
+  async () => textResult(await requirePreview().snapshot()),
 );
 
-tool('preview_screenshot', 'Capture the device viewport as a PNG.', {}, async () => {
+registerSerialTool('preview_screenshot', 'Capture the device viewport as a PNG in CSS pixels, so its coordinates can be passed to preview_tap.', {}, async () => {
   const png = await requirePreview().screenshot();
   return { content: [{ type: 'image', data: png.toString('base64'), mimeType: 'image/png' }] };
 });
 
-tool(
+registerSerialTool(
   'preview_tap',
   'Tap an element by Playwright selector (e.g. "#pay", "text=Pay", "role=button[name=Pay]"), or tap viewport coordinates x, y in CSS pixels.',
   { selector: z.string().optional(), x: z.number().optional(), y: z.number().optional() },
   async (target) => {
     await requirePreview().tap(target);
-    return text('Tapped.');
+    return textResult('Tapped.');
   },
 );
 
-tool(
+registerSerialTool(
   'preview_type',
   'Fill an input matched by selector with text, replacing its value. Without a selector, type into the focused element.',
   { text: z.string(), selector: z.string().optional() },
-  async ({ text: value, selector }) => {
-    await requirePreview().type(value, selector);
-    return text('Typed.');
+  async ({ text, selector }) => {
+    await requirePreview().type(text, selector);
+    return textResult('Typed.');
   },
 );
 
-tool(
+registerSerialTool(
   'preview_press',
   'Press a key or chord on the focused element, such as Enter, Tab, PageDown or Shift+Tab.',
   { key: z.string() },
   async ({ key }) => {
     await requirePreview().press(key);
-    return text(`Pressed ${key}.`);
+    return textResult(`Pressed ${key}.`);
   },
 );
 
-tool(
+registerSerialTool(
   'preview_evaluate',
   'Evaluate a JavaScript expression in the page and return its JSON result, e.g. "window.scrollBy(0, 600)" or "localStorage.length".',
   { expression: z.string() },
   async ({ expression }) => {
     const result = await requirePreview().evaluate(expression);
-    return text(result === undefined ? 'undefined' : JSON.stringify(result, null, 2));
+    return textResult(result === undefined ? 'undefined' : JSON.stringify(result, null, 2));
   },
 );
 
-tool('preview_close', 'Close the open preview and its browser.', {}, async () => {
+registerSerialTool(
+  'preview_scroll',
+  'Scroll the page, or the scrollable element under selector, by dx/dy CSS pixels (positive dy scrolls down).',
+  { dx: z.number().optional(), dy: z.number().optional(), selector: z.string().optional() },
+  async (delta) => {
+    await requirePreview().scroll(delta);
+    return textResult('Scrolled.');
+  },
+);
+
+registerSerialTool('preview_close', 'Close the open preview and its browser.', {}, async () => {
   await closeCurrent();
-  return text('Closed.');
+  return textResult('Closed.');
 });
 
 const shutdown = async () => {

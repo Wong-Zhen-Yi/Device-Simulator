@@ -48,6 +48,7 @@ test('an agent can open, inspect, interact with, and close a preview', async (t)
     <h1>Checkout</h1>
     <label>Name <input id="name"></label>
     <button id="pay" onclick="document.querySelector('h1').textContent = 'Paid ' + document.querySelector('#name').value; console.log('paid')">Pay</button>
+    <div style="height: 3000px"></div>
     <script>console.log('touch=' + ('ontouchstart' in window))</script>`);
   const { call } = await connect(t);
 
@@ -66,13 +67,27 @@ test('an agent can open, inspect, interact with, and close a preview', async (t)
   assert.match(after.text, /touch=true/);
   assert.match(after.text, /paid/);
 
+  const scrolled = await call('preview_scroll', { dy: 400 });
+  assert.ok(!scrolled.isError, scrolled.text);
+  assert.equal((await call('preview_evaluate', { expression: 'window.scrollY' })).text, '400');
+
   const shot = await call('preview_screenshot');
   const image = shot.content.find((item) => item.type === 'image');
   assert.equal(image.mimeType, 'image/png');
   const png = Buffer.from(image.data, 'base64');
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
-  assert.ok(png.readUInt32BE(16) > png.readUInt32BE(20), 'landscape image is wider than tall');
+  assert.equal(png.readUInt32BE(16), 734, 'screenshot uses CSS pixels so taps can reuse its coordinates');
+  assert.equal(png.readUInt32BE(20), 343);
 
   assert.ok(!(await call('preview_close')).isError);
   assert.equal((await call('preview_snapshot')).isError, true);
+});
+
+test('rejects unknown devices with the profiles an agent can choose from', async (t) => {
+  const { call } = await connect(t);
+  const result = await call('preview_open', { url: 'http://localhost', device: 'Pixel 7' });
+  assert.equal(result.isError, true);
+  assert.match(result.text, /Unknown iPhone profile "Pixel 7"/);
+  assert.match(result.text, /iPhone 15/);
+  assert.doesNotMatch(result.text, /--list/);
 });
