@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+async function connect(t) {
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['mcp-server.mjs'] }));
+  t.after(() => client.close());
+  const call = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    const text = result.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+    return { ...result, text };
+  };
+  return { client, call };
+}
+
+async function serve(t, html) {
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end(html);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('lists iPhone profiles as a tool', async (t) => {
+  const { call } = await connect(t);
+  const { text } = await call('device_list');
+  assert.match(text, /^iPhone 15$/m);
+});
+
+test('reports tool errors without launching a browser for bad input', async (t) => {
+  const { call } = await connect(t);
+  const badUrl = await call('preview_open', { url: 'file:///tmp/app.ipa' });
+  assert.equal(badUrl.isError, true);
+  assert.match(badUrl.text, /HTTP or HTTPS/);
+  const noSession = await call('preview_screenshot');
+  assert.equal(noSession.isError, true);
+  assert.match(noSession.text, /preview_open/);
+});
+
+test('an agent can open, inspect, interact with, and close a preview', async (t) => {
+  const url = await serve(t, `<!doctype html>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <h1>Checkout</h1>
+    <label>Name <input id="name"></label>
+    <button id="pay" onclick="document.querySelector('h1').textContent = 'Paid ' + document.querySelector('#name').value; console.log('paid')">Pay</button>
+    <script>console.log('touch=' + ('ontouchstart' in window))</script>`);
+  const { call } = await connect(t);
+
+  const opened = await call('preview_open', { url, landscape: true, appearance: 'dark' });
+  assert.ok(!opened.isError, opened.text);
+  assert.match(opened.text, /iPhone 15 landscape/);
+
+  const before = await call('preview_snapshot');
+  assert.match(before.text, /heading "Checkout"/);
+
+  assert.ok(!(await call('preview_type', { selector: '#name', text: 'Ada' })).isError);
+  assert.ok(!(await call('preview_tap', { selector: '#pay' })).isError);
+
+  const after = await call('preview_snapshot');
+  assert.match(after.text, /heading "Paid Ada"/);
+  assert.match(after.text, /touch=true/);
+  assert.match(after.text, /paid/);
+
+  const shot = await call('preview_screenshot');
+  const image = shot.content.find((item) => item.type === 'image');
+  assert.equal(image.mimeType, 'image/png');
+  const png = Buffer.from(image.data, 'base64');
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.ok(png.readUInt32BE(16) > png.readUInt32BE(20), 'landscape image is wider than tall');
+
+  assert.ok(!(await call('preview_close')).isError);
+  assert.equal((await call('preview_snapshot')).isError, true);
+});

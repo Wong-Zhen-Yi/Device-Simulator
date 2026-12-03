@@ -1,10 +1,5 @@
 import { parseArgs } from 'node:util';
-import { devices, webkit } from 'playwright';
-
-const defaultDevice = 'iPhone 15';
-const profiles = Object.keys(devices).filter(
-  (name) => name.startsWith('iPhone ') && !name.endsWith(' landscape'),
-);
+import { defaultDevice, deviceProfiles, openPreview } from './lib/preview.mjs';
 
 const help = `Usage: npm run preview -- <http-or-https-url> [options]
 
@@ -33,39 +28,31 @@ async function main() {
     return;
   }
   if (values.list) {
-    console.log(profiles.join('\n'));
+    console.log(deviceProfiles.join('\n'));
     return;
   }
-
-  const [target] = positionals;
-  const url = URL.canParse(target ?? '') ? new URL(target) : null;
-  if (positionals.length !== 1 || !url || !['http:', 'https:'].includes(url.protocol)) {
+  if (positionals.length !== 1) {
     throw new Error('Provide one HTTP or HTTPS URL, such as http://localhost:5173.');
   }
-  if (!profiles.includes(values.device)) {
-    throw new Error(`Unknown iPhone profile "${values.device}". Use --list to see available profiles.`);
-  }
-  if (!['light', 'dark'].includes(values.appearance)) {
-    throw new Error('Appearance must be light or dark.');
-  }
 
-  const profileName = values.device + (values.landscape ? ' landscape' : '');
-  const { defaultBrowserType, ...profile } = devices[profileName];
-  const browser = await webkit.launch({ headless: Boolean(values.screenshot) });
+  const preview = await openPreview({
+    url: positionals[0],
+    device: values.device,
+    landscape: values.landscape,
+    appearance: values.appearance,
+    headless: Boolean(values.screenshot),
+  });
   try {
-    const context = await browser.newContext({ ...profile, colorScheme: values.appearance });
-    const page = await context.newPage();
-    const closed = new Promise((resolve) => page.once('close', resolve));
-    await page.goto(url.href);
     if (values.screenshot) {
-      await page.screenshot({ path: values.screenshot, type: 'png' });
-      console.log(`Saved ${values.screenshot} (${profileName}).`);
+      await preview.screenshot(values.screenshot);
+      console.log(`Saved ${values.screenshot} (${preview.label}).`);
       return;
     }
-    console.log(`${profileName} · ${profile.viewport.width} × ${profile.viewport.height}. Close the window to exit.`);
-    await closed;
+    const { width, height } = preview.viewport;
+    console.log(`${preview.label} · ${width} × ${height}. Close the window to exit.`);
+    await preview.closed;
   } finally {
-    await browser.close();
+    await preview.close();
   }
 }
 

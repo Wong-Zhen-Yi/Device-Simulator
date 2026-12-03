@@ -28,3 +28,40 @@ Close the preview window to end the session. Each run starts with a fresh browse
 ## Verify
 
 Run `npm test` after setup. The tests exercise the CLI and render a local page in WebKit.
+
+## Use from an AI agent (MCP)
+
+`mcp-server.mjs` is a stdio MCP server, so Claude Code, Codex, and any other MCP client can drive a preview. It keeps one preview open at a time. Headless is the default. Pass `visible: true` to `preview_open` to open a window you can watch.
+
+| Tool | Purpose |
+| --- | --- |
+| `device_list` | List iPhone profiles |
+| `preview_open` | Open a URL with `device`, `landscape`, `appearance`, `visible` |
+| `preview_snapshot` | URL, title, accessibility tree, recent console messages |
+| `preview_screenshot` | Viewport PNG |
+| `preview_tap` | Tap a Playwright selector, or `x`/`y` coordinates |
+| `preview_type` | Fill a selector, or type into the focused element |
+| `preview_press` | Press a key such as `Enter` or `PageDown` |
+| `preview_navigate` | Load another URL |
+| `preview_evaluate` | Run a JavaScript expression in the page |
+| `preview_close` | Close the browser |
+
+Register it with an absolute path to this checkout:
+
+```sh
+# Claude Code
+claude mcp add device-preview -- node /path/to/Device-Simulator/mcp-server.mjs
+
+# Codex
+codex mcp add device-preview -- node /path/to/Device-Simulator/mcp-server.mjs
+```
+
+For Codex, you can instead add it to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.device-preview]
+command = "node"
+args = ["/path/to/Device-Simulator/mcp-server.mjs"]
+```
+
+Claude Code picks up the bundled `.mcp.json` automatically when you run it from this directory.

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "device-preview": {
+      "command": "node",
+      "args": ["mcp-server.mjs"]
+    }
+  }
+}
