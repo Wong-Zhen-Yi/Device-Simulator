@@ -35,10 +35,12 @@ Run `npm test` after setup. The tests exercise the CLI and the MCP server agains
 
 | Tool | Purpose |
 | --- | --- |
-| `device_list` | List iPhone profiles |
-| `preview_open` | Open a URL with `device`, `landscape`, `appearance`, `visible` |
-| `preview_snapshot` | URL, title, accessibility tree, recent console messages |
-| `preview_screenshot` | Viewport PNG in CSS pixels, matching `preview_tap` coordinates |
+| `device_list` | List iPhone profiles (pass `details: true` for screen, cutout, and safe-area geometry) |
+| `preview_open` | Open a URL with `device`, `landscape`, `appearance`, `reducedMotion`, `locale`, `timezone`, `visible`, and `headers` (sent only to that URL's origin, e.g. an auth token) |
+| `preview_configure` | Live-update the open iPhone (`landscape`, `appearance`, `reducedMotion` in place, or switch `device`/`locale`/`timezone`) |
+| `preview_wait_for` | Wait until `text` or a `selector` is visible (`timeout` seconds, default 10), then return a snapshot |
+| `preview_snapshot` | URL, title, accessibility tree, recent console messages, failed requests, and dialogs |
+| `preview_screenshot` | Viewport PNG in CSS pixels by default (`scale: "device"` for retina, `fullPage: true` for full document) |
 | `preview_tap` | Tap a Playwright selector, or `x`/`y` coordinates |
 | `preview_type` | Fill a selector, or type into the focused element |
 | `preview_scroll` | Scroll the page or a selector by `dx`/`dy` |
@@ -65,4 +67,4 @@ command = "node"
 args = ["/path/to/Device-Simulator/mcp-server.mjs"]
 ```
 
-Claude Code picks up the bundled `.mcp.json` when you start it from this directory. Scrolling is programmatic, and the server cannot perform touch swipe gestures.
+Claude Code picks up the bundled `.mcp.json` when you start it from this directory. Scrolling is programmatic, and the server cannot perform touch swipe gestures. `preview_tap` and `preview_type` wait up to 5 seconds for a visible match, then fail with a hint to call `preview_snapshot`.
