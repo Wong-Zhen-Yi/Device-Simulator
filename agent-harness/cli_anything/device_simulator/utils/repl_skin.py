@@ -93,18 +93,27 @@ def _visible_len(text: str) -> int:
 
 
 def _prepare_private_history(hist_dir: Path) -> Path:
-    """Create the history file with owner-only access.
+    """Create the default history directory and file with owner-only access.
 
     History can hold URLs with query tokens, so other local users must not
     be able to read it.
     """
     hist_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(hist_dir, 0o700)
-    history = hist_dir / "history"
-    fd = os.open(history, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+    return _ensure_private_file(hist_dir / "history")
+
+
+def _ensure_private_file(path: Path) -> Path:
+    """Create ``path`` if needed and restrict it to the owner (0600).
+
+    New parent directories are created owner-only; existing ones are left
+    alone because a caller-chosen location may be shared, such as /tmp.
+    """
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
     os.close(fd)
-    os.chmod(history, 0o600)
-    return history
+    os.chmod(path, 0o600)
+    return path
 
 
 def _display_home_path(path: str) -> str:
@@ -176,7 +185,7 @@ class ReplSkin:
             hist_dir = Path.home() / f".cli-anything-{self.software}"
             self.history_file = str(_prepare_private_history(hist_dir))
         else:
-            self.history_file = history_file
+            self.history_file = str(_ensure_private_file(Path(history_file).expanduser()))
 
         # Detect terminal capabilities
         self._color = self._detect_color_support()

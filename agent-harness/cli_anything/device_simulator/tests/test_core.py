@@ -84,13 +84,28 @@ def test_latest_skips_non_object_manifest(tmp_path, bad):
 
 
 @pytest.mark.parametrize("bad", [None, [], "text", 3])
-def test_cached_skips_non_object_manifest(tmp_path, monkeypatch, bad):
-    from cli_anything.device_simulator.utils import preview_bundle
+def test_cached_skips_non_object_manifest(tmp_path, bad):
+    from cli_anything.device_simulator.utils.preview_bundle import bundle_root, find_cached_manifest
 
-    _write_manifest(tmp_path / "manifest.json", bad)
-    monkeypatch.setattr(preview_bundle, "bundle_root", lambda *a, **k: tmp_path)
+    root = bundle_root("device-simulator", "capture", root_dir=str(tmp_path))
+    _write_manifest(root / "b1" / "manifest.json", bad)
 
-    assert preview_bundle.find_cached_manifest("device-simulator", "capture", "screenshot", "key") is None
+    assert find_cached_manifest("device-simulator", "capture", "screenshot", "key", root_dir=str(tmp_path)) is None
+
+
+@pytest.mark.parametrize("summary_path", [None, 3, ["x"], "../../escape.json", "/etc/passwd"])
+def test_latest_skips_bad_summary_path(tmp_path, summary_path):
+    from cli_anything.device_simulator.utils.preview_bundle import find_latest_manifest
+
+    root = tmp_path / "previews" / "device-simulator"
+    good = {"software": "device-simulator", "status": "ok"}
+    _write_manifest(root / "a-old" / "manifest.json", good)
+    _write_manifest(root / "z-new" / "manifest.json", {**good, "summary_path": summary_path})
+
+    manifest = find_latest_manifest("device-simulator", root_dir=str(tmp_path / "previews"))
+
+    assert manifest is not None
+    assert manifest["_bundle_dir"] == str((root / "a-old").resolve())
 
 
 def test_history_is_owner_only(tmp_path, monkeypatch):
@@ -129,3 +144,20 @@ def test_history_tightens_existing_permissions(tmp_path, monkeypatch):
     assert (hist_dir / "history").read_text() == "old\n"
     assert stat.S_IMODE(hist_dir.stat().st_mode) == 0o700
     assert stat.S_IMODE(Path(skin.history_file).stat().st_mode) == 0o600
+
+
+def test_explicit_history_file_is_owner_only(tmp_path):
+    import os
+    import stat
+
+    from cli_anything.device_simulator.utils.repl_skin import ReplSkin
+
+    history = tmp_path / "custom-history"
+    old_umask = os.umask(0o022)
+    try:
+        skin = ReplSkin("device-simulator", history_file=str(history))
+    finally:
+        os.umask(old_umask)
+
+    assert skin.history_file == str(history)
+    assert stat.S_IMODE(history.stat().st_mode) == 0o600

@@ -104,6 +104,12 @@ def _load_manifest(path: Path) -> Dict[str, Any]:
     manifest = _load_json(path)
     if not isinstance(manifest, dict):
         raise ValueError(f"manifest is not a JSON object: {path}")
+    summary = manifest.get("summary_path", "summary.json")
+    if not isinstance(summary, str):
+        raise ValueError(f"manifest summary_path is not a string: {path}")
+    bundle_dir = path.parent.resolve()
+    if not (bundle_dir / summary).resolve().is_relative_to(bundle_dir):
+        raise ValueError(f"manifest summary_path leaves the bundle: {path}")
     return manifest
 
 
