@@ -108,7 +108,10 @@ class TestCLISubprocess:
         result = json.loads(self.run_cli(*args).stdout)
         width, height = verify_png(output)
         assert width > height
-        assert result == {"output": str(output), "format": "png", "width": width, "height": height}
+        assert (result["output"], result["format"]) == (str(output), "png")
+        assert (result["width"], result["height"]) == (width, height)
+        assert (result["device"], result["label"]) == ("iPhone 15", "iPhone 15 landscape")
+        assert result["cutout"] == "dynamic-island"
         assert any("iPhone" in agent for path, agent in requests if path == "/")
         assert any(path == "/dark" for path, _ in requests)
         original = output.read_bytes()
@@ -117,6 +120,27 @@ class TestCLISubprocess:
         output.write_bytes(b"old content")
         self.run_cli(*args, "--overwrite")
         assert verify_png(output) == (width, height)
+
+    def test_retina_screenshot(self, tmp_path, page):
+        url, _ = page
+        output = tmp_path / "retina.png"
+        result = json.loads(self.run_cli("--json", "preview", "screenshot", url, str(output),
+                                         "--retina", "--reduced-motion", "reduce").stdout)
+        scale = result["deviceScaleFactor"]
+        assert verify_png(output) == (result["viewport"]["width"] * scale,
+                                      result["viewport"]["height"] * scale)
+
+    def test_device_details(self):
+        result = self.run_cli("--json", "device", "list", "--details")
+        specs = {spec["name"]: spec for spec in json.loads(result.stdout)["devices"]}
+        assert specs["iPhone SE"]["cutout"] == "home-button"
+        assert specs["iPhone 15"]["safeArea"]["top"] > 0
+
+    def test_unknown_device_reports_code(self, tmp_path):
+        result = self.run_cli("--json", "preview", "screenshot", "http://127.0.0.1:9",
+                              str(tmp_path / "x.png"), "--device", "Pixel 7", check=False)
+        assert result.returncode == 1
+        assert json.loads(result.stderr)["code"] == "UNKNOWN_DEVICE"
 
     def test_bundle(self, tmp_path, page):
         url, requests = page
@@ -133,6 +157,8 @@ class TestCLISubprocess:
         assert artifact["role"] == "hero"
         assert verify_png(image) == (artifact["width"], artifact["height"])
         assert artifact["bytes"] == image.stat().st_size
+        summary = json.loads(Path(second["_summary_path"]).read_text())
+        assert summary["device"]["device"] == "iPhone 15"
         manifest = json.loads(Path(second["_manifest_path"]).read_text())
         assert manifest["bundle_id"] == second["bundle_id"]
         assert Path(second["_summary_path"]).is_file()

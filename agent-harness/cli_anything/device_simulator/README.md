@@ -24,9 +24,10 @@ uses the Node checkout at runtime. Set `--source` or
 ## Use
 
 ```sh
-cli-anything-device-simulator --json device list
+cli-anything-device-simulator --json device list --details
 cli-anything-device-simulator preview open http://127.0.0.1:5173
 cli-anything-device-simulator --json preview screenshot http://127.0.0.1:5173 /tmp/device.png --landscape
+cli-anything-device-simulator --json preview screenshot http://127.0.0.1:5173 /tmp/retina.png --retina --reduced-motion reduce
 cli-anything-device-simulator --json preview recipes
 cli-anything-device-simulator --json preview capture http://127.0.0.1:5173 --appearance dark --root /tmp/device-bundles
 cli-anything-device-simulator --json preview latest --root /tmp/device-bundles
@@ -34,7 +35,7 @@ cli-hub previews inspect /path/from/result/_bundle_dir
 ```
 
 The JSON flag precedes the subcommand. Failures return a nonzero exit status
-and, in JSON mode, an error object on stderr. PNG export requires `--overwrite`
+and, in JSON mode, an `{"error", "code"}` object on stderr. PNG export requires `--overwrite`
 to replace an existing file. The preview bundle commands publish fresh static PNGs
 and their metadata. `latest` reads an existing bundle without contacting the
 page. The default bundle root is `~/.cli-anything/previews`. URLs, capture settings,

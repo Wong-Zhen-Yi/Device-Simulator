@@ -1,5 +1,6 @@
 """Click entry point for the Device Preview harness."""
 
+import functools
 import json
 from pathlib import Path
 import shlex
@@ -9,7 +10,9 @@ import click
 
 from cli_anything.device_simulator import __version__
 from cli_anything.device_simulator.core import capture as captures
-from cli_anything.device_simulator.utils.device_simulator_backend import Backend
+from cli_anything.device_simulator.utils.device_simulator_backend import (
+    Backend, BackendError, RenderOptions,
+)
 from cli_anything.device_simulator.utils.repl_skin import ReplSkin
 
 
@@ -25,10 +28,34 @@ def backend():
 
 
 def viewport_options(function):
-    function = click.option("--appearance", type=click.Choice(["light", "dark"]),
-                            default="light", show_default=True)(function)
-    function = click.option("--landscape", is_flag=True, help="Use landscape orientation.")(function)
-    return click.option("--device", help="Profile name from device list.")(function)
+    """Add the device emulation options and pass them on as ``options``."""
+    decorators = [
+        click.option("--device", help="Profile name from device list."),
+        click.option("--landscape", is_flag=True, help="Use landscape orientation."),
+        click.option("--appearance", type=click.Choice(["light", "dark"]),
+                     default="light", show_default=True),
+        click.option("--reduced-motion", type=click.Choice(["no-preference", "reduce"]),
+                     default="no-preference", show_default=True),
+        click.option("--locale", help="Browser locale, such as en-US."),
+        click.option("--timezone", help="Timezone ID, such as America/Los_Angeles."),
+    ]
+
+    # wraps() also carries over options that inner decorators already attached.
+    @functools.wraps(function)
+    def wrapper(device, landscape, appearance, reduced_motion, locale, timezone, **kwargs):
+        options = RenderOptions(device, landscape, appearance, reduced_motion, locale, timezone)
+        return function(options=options, **kwargs)
+
+    for decorator in reversed(decorators):
+        wrapper = decorator(wrapper)
+    return wrapper
+
+
+def capture_options(function):
+    function = click.option("--full-page", is_flag=True,
+                            help="Capture the whole scrollable page.")(function)
+    return click.option("--retina", is_flag=True,
+                        help="Capture at the device pixel ratio instead of CSS pixels.")(function)
 
 
 @click.group(invoke_without_command=True)
@@ -49,10 +76,18 @@ def device():
 
 
 @device.command("list")
-def list_devices():
+@click.option("--details", is_flag=True,
+              help="Include screen size, cutout, safe areas, and scale factor.")
+def list_devices(details):
     """List iPhone profiles available in the checkout."""
-    names = backend().list_devices()
-    emit({"devices": names}, "\n".join(names))
+    specs = backend().list_devices()
+    names = [spec["name"] for spec in specs]
+    if details:
+        rows = [f"{spec['name']}  {spec['viewport']['width']}x{spec['viewport']['height']}"
+                f"  @{spec['deviceScaleFactor']}x  {spec['cutout']}" for spec in specs]
+        emit({"devices": specs}, "\n".join(rows))
+    else:
+        emit({"devices": names}, "\n".join(names))
 
 
 @cli.group()
@@ -63,10 +98,10 @@ def preview():
 @preview.command("open")
 @click.argument("url")
 @viewport_options
-def open_window(url, **options):
+def open_window(url, options):
     """Open a desktop preview and wait for the window to close."""
-    message = backend().preview(url, **options)
-    emit({"status": "closed", "message": message}, message)
+    result = backend().open(url, options)
+    emit(result, f"Closed {result.get('label', 'preview')}.")
 
 
 @preview.command()
@@ -74,9 +109,11 @@ def open_window(url, **options):
 @click.argument("output", type=click.Path(dir_okay=False, path_type=Path))
 @click.option("--overwrite", is_flag=True, help="Replace an existing output file.")
 @viewport_options
-def screenshot(url, output, overwrite, **options):
+@capture_options
+def screenshot(url, output, overwrite, options, retina, full_page):
     """Render URL headlessly and save a viewport PNG."""
-    result = captures.screenshot(backend(), url, output, overwrite, **options)
+    result = captures.screenshot(backend(), url, output, overwrite, options,
+                                 retina=retina, full_page=full_page)
     emit(result, result["output"])
 
 
@@ -93,9 +130,11 @@ def recipes():
 @click.option("--root", type=click.Path(file_okay=False, path_type=Path),
               help="Override the preview bundle storage root.")
 @viewport_options
-def capture_bundle(url, recipe, root, **options):
+@capture_options
+def capture_bundle(url, recipe, root, options, retina, full_page):
     """Render URL and publish a fresh viewport bundle."""
-    manifest = captures.capture(backend(), url, root, **options)
+    manifest = captures.capture(backend(), url, root, options,
+                                retina=retina, full_page=full_page)
     emit(manifest, manifest["_bundle_dir"])
 
 
@@ -142,9 +181,9 @@ def repl(ctx):
         skin.print_goodbye()
 
 
-def report_error(message, json_output):
+def report_error(message, json_output, code="ERROR"):
     if json_output:
-        click.echo(json.dumps({"error": message}), err=True)
+        click.echo(json.dumps({"error": message, "code": code}), err=True)
     else:
         click.echo(f"Error: {message}", err=True)
 
@@ -160,8 +199,11 @@ def run(args, **kwargs):
         cli.main(args=args, prog_name="cli-anything-device-simulator",
                  standalone_mode=False, **kwargs)
     except click.ClickException as exc:
-        report_error(exc.format_message(), json_output)
+        report_error(exc.format_message(), json_output, "USAGE")
         return exc.exit_code
+    except BackendError as exc:
+        report_error(str(exc), json_output, exc.code)
+        return 1
     except (RuntimeError, OSError, click.Abort) as exc:
         report_error(str(exc) or "Aborted.", json_output)
         return 1

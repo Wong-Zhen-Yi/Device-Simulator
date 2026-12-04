@@ -20,6 +20,25 @@ test('rejects unsupported targets before launching a browser', async () => {
   await assert.rejects(preview('http://localhost', '--device', 'Desktop Chrome'), /Unknown iPhone profile/);
 });
 
+test('reports errors as JSON with a code in --json mode', async () => {
+  const failure = await preview('--json', '--device', 'Pixel 7', '--', 'http://localhost').catch((error) => error);
+  assert.equal(failure.code, 1);
+  const payload = JSON.parse(failure.stderr);
+  assert.equal(payload.code, 'UNKNOWN_DEVICE');
+  assert.match(payload.error, /Unknown iPhone profile "Pixel 7"/);
+
+  const badOption = await preview('--json', '--bogus').catch((error) => error);
+  assert.match(JSON.parse(badOption.stderr).error, /bogus/);
+});
+
+test('lists device hardware specs as JSON', async () => {
+  const { stdout } = await preview('--list', '--json');
+  const { devices } = JSON.parse(stdout);
+  const iphone15 = devices.find((item) => item.name === 'iPhone 15');
+  assert.equal(iphone15.cutout, 'dynamic-island');
+  assert.deepEqual(iphone15.viewport, { width: 393, height: 659 });
+});
+
 test('renders a local page in landscape with mobile touch settings', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'device-preview-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
@@ -54,7 +73,12 @@ test('renders a local page in landscape with mobile touch settings', async (t) =
 
   const capture = join(folder, 'preview.png');
   const url = `http://127.0.0.1:${server.address().port}`;
-  await preview(url, '--landscape', '--appearance', 'dark', '--screenshot', capture);
+  const { stdout } = await preview('--json', '--landscape', '--appearance', 'dark', '--screenshot', capture, '--', url);
+  const result = JSON.parse(stdout);
+  assert.equal(result.output, capture);
+  assert.equal(result.device, 'iPhone 15', 'reports the normalized default device');
+  assert.equal(result.label, 'iPhone 15 landscape');
+  assert.deepEqual([result.width, result.height], [734, 343], 'reports the PNG size it wrote');
   assert.ok(observed, 'the page reported its emulation settings');
   assert.equal(observed.landscape, true, 'landscape media query');
   assert.equal(observed.touch, true, 'touch capability');

@@ -28,7 +28,7 @@ WebKit requires the Playwright system libraries documented by the checkout.
 
 | Command | Purpose |
 | --- | --- |
-| `device list` | Discover available iPhone profiles. |
+| `device list` | Discover available iPhone profiles. Add `--details` for screen size, cutout, safe areas, and scale factor. |
 | `preview open URL` | Open a desktop preview and wait for the window to close. |
 | `preview screenshot URL OUTPUT` | Export a headless viewport PNG. Use `--overwrite` to replace a file. |
 | `preview recipes` | List static preview recipes. |
@@ -36,9 +36,11 @@ WebKit requires the Playwright system libraries documented by the checkout.
 | `preview latest` | Read the newest viewport bundle without contacting the page. |
 | `repl` | Open the command shell. Invoking the CLI without a subcommand also opens it. |
 
-Open, screenshot, and capture accept `--device NAME`, `--landscape`, and
-`--appearance light|dark`. Capture and latest take `--root DIRECTORY` to
-override storage under `~/.cli-anything/previews`.
+Open, screenshot, and capture accept `--device NAME`, `--landscape`,
+`--appearance light|dark`, `--reduced-motion no-preference|reduce`,
+`--locale TAG`, and `--timezone ID`. Screenshot and capture also accept
+`--retina` (device pixel ratio) and `--full-page`. Capture and latest take
+`--root DIRECTORY` to override storage under `~/.cli-anything/previews`.
 
 ## Examples
 
@@ -50,7 +52,9 @@ cli-hub previews inspect /path/from/result/_bundle_dir
 ```
 
 Put `--json` before the subcommand for structured output. Check the exit
-status and read the JSON error object on stderr for failures. A published
+status and read the JSON error object on stderr for failures; its `code`
+field (such as `UNKNOWN_DEVICE` or `INVALID_INPUT`) says what went wrong.
+Screenshot results include the PNG size and the device geometry. A published
 bundle returns `_bundle_dir`, `_manifest_path`, and `_summary_path`. Artifact
 paths are relative to `_bundle_dir`. The hero artifact contains the actual
 WebKit viewport PNG. Use `cli-hub previews inspect` to read a published bundle.

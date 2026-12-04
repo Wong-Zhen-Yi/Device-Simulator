@@ -17,9 +17,42 @@ const help = `Usage: npm run preview -- <http-or-https-url> [options]
   --screenshot <file>       Save a PNG and exit without opening a window
   --full-page               Capture the full scrollable page with --screenshot
   --retina                  Capture at native device pixel ratio with --screenshot
-  --json                    Emit JSON for --list or --screenshot
+  --json                    Print one JSON object on stdout, and errors as JSON on stderr
   --list                    List available iPhone profiles
   --help                    Show usage`;
+
+// Decided before parsing so that argument errors are also reported as JSON.
+const jsonMode = process.argv.includes('--json');
+
+function emit(data, human) {
+  console.log(jsonMode ? JSON.stringify(data) : human);
+}
+
+function readPngSize(buffer) {
+  const isPng =
+    buffer.length >= 24 &&
+    buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+    buffer.subarray(12, 16).toString('latin1') === 'IHDR';
+  if (!isPng) {
+    throw new Error('Device Preview did not produce a PNG.');
+  }
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+function deviceFields(opened) {
+  return {
+    device: opened.name,
+    label: opened.label,
+    landscape: opened.landscape,
+    appearance: opened.appearance,
+    reducedMotion: opened.reducedMotion,
+    viewport: opened.viewport,
+    screen: opened.screen,
+    deviceScaleFactor: opened.deviceScaleFactor,
+    cutout: opened.cutout,
+    safeArea: opened.safeArea,
+  };
+}
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -45,11 +78,7 @@ async function main() {
     return;
   }
   if (values.list) {
-    if (values.json) {
-      console.log(JSON.stringify({ devices: listDeviceSpecs() }, null, 2));
-    } else {
-      console.log(deviceProfiles.join('\n'));
-    }
+    emit({ devices: listDeviceSpecs() }, deviceProfiles.join('\n'));
     return;
   }
   if (positionals.length !== 1) {
@@ -69,40 +98,41 @@ async function main() {
   });
   try {
     if (values.screenshot) {
-      await session.screenshot({
+      const scale = values.retina ? 'device' : 'css';
+      const png = await session.screenshot({
         path: values.screenshot,
-        scale: values.retina ? 'device' : 'css',
+        scale,
         fullPage: values['full-page'],
       });
-      if (values.json) {
-        console.log(
-          JSON.stringify({
-            output: values.screenshot,
-            format: 'png',
-            scale: values.retina ? 'device' : 'css',
-            fullPage: values['full-page'],
-            device: opened.name,
-            label: opened.label,
-            viewport: opened.viewport,
-            screen: opened.screen,
-            safeArea: opened.safeArea,
-            cutout: opened.cutout,
-          }),
-        );
-      } else {
-        console.log(`Saved ${values.screenshot} (${opened.label}).`);
-      }
+      emit(
+        {
+          output: values.screenshot,
+          format: 'png',
+          ...readPngSize(png),
+          scale,
+          fullPage: values['full-page'],
+          ...deviceFields(opened),
+        },
+        `Saved ${values.screenshot} (${opened.label}).`,
+      );
       return;
     }
-    const { width, height } = opened.viewport;
-    console.log(`${opened.label} · ${width} × ${height}. Close the window to exit.`);
+    if (!jsonMode) {
+      const { width, height } = opened.viewport;
+      console.log(`${opened.label} · ${width} × ${height}. Close the window to exit.`);
+    }
     await opened.closed;
+    if (jsonMode) {
+      emit({ status: 'closed', ...deviceFields(opened) });
+    }
   } finally {
     await session.close();
   }
 }
 
 main().catch((error) => {
-  console.error(error.message);
+  console.error(
+    jsonMode ? JSON.stringify({ error: error.message, code: error.code ?? 'ERROR' }) : error.message,
+  );
   process.exitCode = 1;
 });

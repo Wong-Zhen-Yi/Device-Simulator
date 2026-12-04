@@ -1,111 +1,175 @@
+import json
 from pathlib import Path
-import struct
 import subprocess
 
 import pytest
 
-from cli_anything.device_simulator.core.capture import png_dimensions
-from cli_anything.device_simulator.utils.device_simulator_backend import Backend, resolve_entry
+from cli_anything.device_simulator.core import capture
+from cli_anything.device_simulator.utils.device_simulator_backend import (
+    Backend, BackendError, RenderOptions, resolve_entry,
+)
+from cli_anything.device_simulator.utils.preview_bundle import BundleStore
+
+REPO = Path(__file__).resolve().parents[4]
+
+
+def make_backend(tmp_path, monkeypatch):
+    (tmp_path / "device-preview.mjs").touch()
+    monkeypatch.setattr("shutil.which", lambda name: "/example/node")
+    return Backend(tmp_path)
 
 
 def test_explicit_source(tmp_path):
-    with pytest.raises(RuntimeError, match="checkout not found"):
+    with pytest.raises(BackendError, match="checkout not found") as error:
         resolve_entry(tmp_path)
+    assert error.value.code == "CHECKOUT_NOT_FOUND"
     entry = tmp_path / "device-preview.mjs"
     entry.touch()
     assert resolve_entry(tmp_path) == entry
 
 
-def test_native_arguments(tmp_path, monkeypatch):
-    (tmp_path / "device-preview.mjs").touch()
-    monkeypatch.setattr("shutil.which", lambda name: "/example/node")
-    backend = Backend(tmp_path)
+def test_native_arguments_request_json(tmp_path, monkeypatch):
+    backend = make_backend(tmp_path, monkeypatch)
     output = Path("/example/output with spaces.png")
+    reply = {"output": str(output), "format": "png", "width": 2202, "height": 1029}
 
     def run(args, **kwargs):
         assert args == [
-            "/example/node", str(backend.entry), "--appearance", "dark",
-            "--device", "iPhone 15", "--landscape", "--screenshot",
-            str(output), "--", "http://127.0.0.1:8000",
+            "/example/node", str(backend.entry), "--json",
+            "--appearance", "dark", "--reduced-motion", "reduce",
+            "--device", "iPhone 15", "--landscape", "--locale", "de-DE",
+            "--timezone", "Europe/Berlin", "--screenshot", str(output),
+            "--retina", "--full-page", "--", "http://127.0.0.1:8000",
         ]
         assert kwargs["timeout"] == 90
-        return subprocess.CompletedProcess(args, 0, "saved\n", "")
+        return subprocess.CompletedProcess(args, 0, json.dumps(reply) + "\n", "")
 
     monkeypatch.setattr("subprocess.run", run)
-    assert backend.preview("http://127.0.0.1:8000", "iPhone 15", True, "dark", output) == "saved"
+    options = RenderOptions("iPhone 15", True, "dark", "reduce", "de-DE", "Europe/Berlin")
+    assert backend.screenshot("http://127.0.0.1:8000", output, options,
+                              retina=True, full_page=True) == reply
 
 
-def test_native_failure(tmp_path, monkeypatch):
-    (tmp_path / "device-preview.mjs").touch()
-    monkeypatch.setattr("shutil.which", lambda name: "/example/node")
+def test_open_waits_without_timeout(tmp_path, monkeypatch):
+    backend = make_backend(tmp_path, monkeypatch)
+
+    def run(args, **kwargs):
+        assert kwargs["timeout"] is None
+        assert "--screenshot" not in args
+        return subprocess.CompletedProcess(args, 0, '{"status": "closed"}', "")
+
+    monkeypatch.setattr("subprocess.run", run)
+    assert backend.open("https://example.com", RenderOptions()) == {"status": "closed"}
+
+
+def test_native_failure_keeps_error_code(tmp_path, monkeypatch):
+    backend = make_backend(tmp_path, monkeypatch)
+    stderr = json.dumps({"error": 'Unknown iPhone profile "Pixel 7".', "code": "UNKNOWN_DEVICE"})
     monkeypatch.setattr("subprocess.run", lambda *args, **kw:
-                        subprocess.CompletedProcess(args, 1, "", "backend error\n"))
-    with pytest.raises(RuntimeError, match="backend error"):
-        Backend(tmp_path).list_devices()
+                        subprocess.CompletedProcess(args, 1, "", stderr + "\n"))
+    with pytest.raises(BackendError, match="Unknown iPhone profile") as error:
+        backend.list_devices()
+    assert error.value.code == "UNKNOWN_DEVICE"
 
 
-@pytest.mark.parametrize("width,height", [(393, 659), (0, 659)])
-def test_png_header(tmp_path, width, height):
-    path = tmp_path / "frame.png"
-    path.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + struct.pack(">II", width, height))
-    if width:
-        assert png_dimensions(path) == {"width": width, "height": height}
-    else:
-        with pytest.raises(RuntimeError, match="dimensions"):
-            png_dimensions(path)
+def test_native_failure_without_json(tmp_path, monkeypatch):
+    backend = make_backend(tmp_path, monkeypatch)
+    monkeypatch.setattr("subprocess.run", lambda *args, **kw:
+                        subprocess.CompletedProcess(args, 1, "", "node crashed\n"))
+    with pytest.raises(BackendError, match="node crashed") as error:
+        backend.list_devices()
+    assert error.value.code == "ERROR"
 
 
-def test_non_png(tmp_path):
-    path = tmp_path / "frame.png"
-    path.write_text("bad file")
-    with pytest.raises(RuntimeError, match="did not produce a PNG"):
-        png_dimensions(path)
+@pytest.mark.parametrize("stdout", ["Saved file.png", "[1, 2]", ""])
+def test_rejects_output_that_is_not_a_json_object(tmp_path, monkeypatch, stdout):
+    backend = make_backend(tmp_path, monkeypatch)
+    monkeypatch.setattr("subprocess.run", lambda *args, **kw:
+                        subprocess.CompletedProcess(args, 0, stdout, ""))
+    with pytest.raises(BackendError) as error:
+        backend.list_devices()
+    assert error.value.code == "BAD_OUTPUT"
+
+
+class FakeBackend:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def screenshot(self, url, output, options, *, retina=False, full_page=False):
+        if self.fail:
+            raise BackendError("render failed", "NAVIGATION_FAILED")
+        output.write_bytes(b"\x89PNG fake")
+        return {"output": str(output), "format": "png", "width": 393, "height": 659,
+                "device": "iPhone 15", "label": "iPhone 15", "cutout": "dynamic-island"}
+
+
+def test_capture_publishes_bundle_from_backend_result(tmp_path):
+    manifest = capture.capture(FakeBackend(), "http://example.test", tmp_path,
+                               RenderOptions(appearance="dark"))
+    bundle = Path(manifest["_bundle_dir"])
+    artifact, = manifest["artifacts"]
+    assert artifact == {"media_type": "image/png", "artifact_id": "viewport", "role": "hero",
+                        "kind": "image", "label": "iPhone 15", "width": 393, "height": 659,
+                        "path": "artifacts/viewport.png", "bytes": 9}
+    assert manifest["source"]["url"] == "http://example.test"
+    assert manifest["context"]["appearance"] == "dark"
+    summary = json.loads((bundle / "summary.json").read_text())
+    assert summary["device"]["cutout"] == "dynamic-island"
+    assert json.loads((bundle / "manifest.json").read_text())["bundle_id"] == manifest["bundle_id"]
+    assert capture.latest(tmp_path) == manifest
+
+
+def test_failed_render_publishes_nothing(tmp_path):
+    with pytest.raises(BackendError, match="render failed"):
+        capture.capture(FakeBackend(fail=True), "http://example.test", tmp_path, RenderOptions())
+    recipe_parent = tmp_path / "device-simulator"
+    assert [path.name for path in recipe_parent.iterdir()] == ["viewport"]
+    assert list((recipe_parent / "viewport").iterdir()) == []
+    with pytest.raises(RuntimeError, match="No viewport bundle"):
+        capture.latest(tmp_path)
 
 
 def _write_manifest(path, payload):
-    import json
-
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+GOOD = {"software": "device-simulator", "recipe": "viewport", "status": "ok"}
+
+
+def _store_with_newest(tmp_path, newest):
+    store = BundleStore("device-simulator", "viewport", tmp_path)
+    _write_manifest(store.directory / "a-old" / "manifest.json", GOOD)
+    _write_manifest(store.directory / "z-new" / "manifest.json", newest)
+    return store
+
+
 @pytest.mark.parametrize("bad", [None, [], "text", 3])
 def test_latest_skips_non_object_manifest(tmp_path, bad):
-    from cli_anything.device_simulator.utils.preview_bundle import find_latest_manifest
-
-    root = tmp_path / "previews" / "device-simulator"
-    _write_manifest(root / "a-old" / "manifest.json", {"software": "device-simulator", "status": "ok"})
-    _write_manifest(root / "z-new" / "manifest.json", bad)
-
-    manifest = find_latest_manifest("device-simulator", root_dir=str(tmp_path / "previews"))
-
-    assert manifest is not None
-    assert manifest["_bundle_dir"] == str((root / "a-old").resolve())
-
-
-@pytest.mark.parametrize("bad", [None, [], "text", 3])
-def test_cached_skips_non_object_manifest(tmp_path, bad):
-    from cli_anything.device_simulator.utils.preview_bundle import bundle_root, find_cached_manifest
-
-    root = bundle_root("device-simulator", "capture", root_dir=str(tmp_path))
-    _write_manifest(root / "b1" / "manifest.json", bad)
-
-    assert find_cached_manifest("device-simulator", "capture", "screenshot", "key", root_dir=str(tmp_path)) is None
+    manifest = _store_with_newest(tmp_path, bad).latest()
+    assert manifest["_bundle_dir"].endswith("a-old")
 
 
 @pytest.mark.parametrize("summary_path", [None, 3, ["x"], "../../escape.json", "/etc/passwd"])
 def test_latest_skips_bad_summary_path(tmp_path, summary_path):
-    from cli_anything.device_simulator.utils.preview_bundle import find_latest_manifest
+    manifest = _store_with_newest(tmp_path, {**GOOD, "summary_path": summary_path}).latest()
+    assert manifest["_bundle_dir"].endswith("a-old")
 
-    root = tmp_path / "previews" / "device-simulator"
-    good = {"software": "device-simulator", "status": "ok"}
-    _write_manifest(root / "a-old" / "manifest.json", good)
-    _write_manifest(root / "z-new" / "manifest.json", {**good, "summary_path": summary_path})
 
-    manifest = find_latest_manifest("device-simulator", root_dir=str(tmp_path / "previews"))
+@pytest.mark.parametrize("field,value", [("status", "failed"), ("recipe", "other"),
+                                         ("software", "other")])
+def test_latest_skips_unpublished_or_foreign_manifest(tmp_path, field, value):
+    manifest = _store_with_newest(tmp_path, {**GOOD, field: value}).latest()
+    assert manifest["_bundle_dir"].endswith("a-old")
 
-    assert manifest is not None
-    assert manifest["_bundle_dir"] == str((root / "a-old").resolve())
+
+def test_packaged_skill_matches_repository_skill():
+    packaged = REPO / "agent-harness" / "cli_anything" / "device_simulator" / "skills" / "SKILL.md"
+    published = REPO / "skills" / "cli-anything-device-simulator" / "SKILL.md"
+    if not published.is_file():
+        pytest.skip("installed outside the checkout")
+    assert packaged.read_text() == published.read_text(), (
+        "Edit agent-harness/.../skills/SKILL.md, then copy it to skills/cli-anything-device-simulator/")
 
 
 def test_history_is_owner_only(tmp_path, monkeypatch):
