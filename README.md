@@ -67,4 +67,4 @@ command = "node"
 args = ["/path/to/Device-Simulator/mcp-server.mjs"]
 ```
 
-Claude Code picks up the bundled `.mcp.json` when you start it from this directory. Scrolling is programmatic, and the server cannot perform touch swipe gestures. `preview_tap` and `preview_type` wait up to 5 seconds for a visible match, then fail with a hint to call `preview_snapshot`.
+Claude Code picks up the bundled `.mcp.json` when you start it from this directory. Scrolling is programmatic, and the server cannot perform touch swipe gestures. `preview_tap` and `preview_type` wait up to 5 seconds for a visible match, then fail with a hint to call `preview_snapshot`. Every tool declares a title and MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) so clients can auto-approve read-only calls such as `preview_snapshot`. `device_list` also returns `structuredContent` that matches its `outputSchema`.

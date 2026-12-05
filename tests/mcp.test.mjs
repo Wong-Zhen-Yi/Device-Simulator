@@ -32,6 +32,32 @@ test('lists iPhone profiles as a tool', async (t) => {
   assert.match(text, /^iPhone 15$/m);
 });
 
+test('every tool declares a title and behaviour annotations', async (t) => {
+  const { client } = await connect(t);
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 13);
+  for (const tool of tools) {
+    assert.ok(tool.title, `${tool.name} has a title`);
+    for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+      assert.equal(typeof tool.annotations?.[hint], 'boolean', `${tool.name} sets ${hint}`);
+    }
+  }
+  const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+  assert.equal(byName.preview_snapshot.annotations.readOnlyHint, true);
+  assert.equal(byName.preview_evaluate.annotations.readOnlyHint, false);
+  assert.ok(byName.device_list.outputSchema, 'device_list advertises structured output');
+});
+
+test('device_list returns structured content alongside text', async (t) => {
+  const { call } = await connect(t);
+  const plain = await call('device_list');
+  assert.ok(plain.structuredContent.devices.includes('iPhone 15'));
+  assert.equal(plain.structuredContent.specs, undefined);
+  const detailed = await call('device_list', { details: true });
+  const spec = detailed.structuredContent.specs.find((item) => item.name === 'iPhone 15');
+  assert.equal(spec.deviceScaleFactor, 3);
+});
+
 test('reports tool errors without launching a browser for bad input', async (t) => {
   const { call } = await connect(t);
   const badUrl = await call('preview_open', { url: 'file:///tmp/app.ipa' });
@@ -69,6 +95,7 @@ test('an agent can open, inspect, interact with, and close a preview', async (t)
 
   const scrolled = await call('preview_scroll', { dy: 400 });
   assert.ok(!scrolled.isError, scrolled.text);
+  assert.match(scrolled.text, /y=400/, 'scroll reports where it landed');
   assert.equal((await call('preview_evaluate', { expression: 'window.scrollY' })).text, '400');
 
   const shot = await call('preview_screenshot');
